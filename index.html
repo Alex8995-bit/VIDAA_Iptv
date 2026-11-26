@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="it" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VIDAA IPTV Pro - Developer Edition</title>
+    <!-- Tailwind CSS per layout responsivo TV -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- HLS.js per riproduzione flussi M3U8 su Smart TV -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7"></script>
+    <!-- Font Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #090d16;
+            color: #f8fafc;
+            overflow: hidden; /* Evita scrollbar su TV */
+            user-select: none;
+        }
+
+        /* Stile Focus per Telecomando TV (D-Pad) */
+        .tv-focusable {
+            transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+            outline: none;
+        }
+
+        .tv-focusable:focus, .tv-focused {
+            transform: scale(1.03);
+            box-shadow: 0 0 0 3px #38bdf8, 0 10px 25px -5px rgba(56, 189, 248, 0.4);
+            background-color: rgba(56, 189, 248, 0.15);
+            border-color: #38bdf8 !important;
+            z-index: 20;
+        }
+
+        /* Custom Scrollbar invisibile ma funzionale */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* Animazione OSD Player */
+        .osd-hidden {
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(20px);
+        }
+        .osd-visible {
+            opacity: 1;
+            pointer-events: auto;
+            transform: translateY(0);
+        }
+    </style>
+</head>
+<body class="w-screen h-screen flex flex-col">
+
+    <!-- NOTIFICA TOAST (Sostituisce alert) -->
+    <div id="toast-container" class="fixed top-6 right-6 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- SCHERMATA 1: CONFIGURAZIONE / LOGIN PLAYLIST -->
+    <div id="setup-screen" class="w-full h-full flex items-center justify-center p-6 bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950">
+        <div class="w-full max-w-4xl bg-slate-900/90 border border-slate-800 rounded-3xl p-8 shadow-2xl backdrop-blur-xl flex flex-col md:flex-row gap-8">
+            
+            <!-- Colonna Sinistra: Info & Guida Installazione VIDAA -->
+            <div class="w-full md:w-5/12 flex flex-col justify-between border-b md:border-b-0 md:border-r border-slate-800 pb-6 md:pb-0 md:pr-6">
+                <div>
+                    <div class="flex items-center gap-3 mb-4">
+                        <div class="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-500/40 flex items-center justify-center text-sky-400">
+                            <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        </div>
+                        <div>
+                            <h1 class="text-2xl font-bold tracking-tight text-white">VIDAA Player</h1>
+                            <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">Dev Single-User</span>
+                        </div>
+                    </div>
+                    <p class="text-sm text-slate-400 leading-relaxed mb-6">
+                        Player ottimizzato per telecomando Hisense VIDAA. Supporta liste <strong>Xtream Codes</strong> e file <strong>M3U / M3U8</strong> con salvataggio locale automatico.
+                    </p>
+                </div>
+
+                <!-- Box Istruzioni Installazione VIDAA -->
+                <div class="bg-slate-950/70 rounded-2xl p-4 border border-slate-800/80 text-xs text-slate-300 space-y-2">
+                    <div class="font-semibold text-sky-400 flex items-center gap-1.5">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        Come installare su TV Hisense:
+                    </div>
+                    <ol class="list-decimal list-inside space-y-1 text-slate-400">
+                        <li>Ospita questo file su GitHub Pages o PC locale (es. <code class="text-slate-200">http://192.168.1.X:8080</code>).</li>
+                        <li>Sulla TV apri il browser e vai su <code class="text-sky-300">vidaahub.com</code> oppure premi <span class="text-white font-medium">Su, Giù, Sinistra, Destra</span> nelle impostazioni debug.</li>
+                        <li>Inserisci l'URL dell'app nella sezione <strong>App Store / Developer</strong> per aggiungerla alla Home.</li>
+                    </ol>
+                </div>
+            </div>
+
+            <!-- Colonna Destra: Form Inserimento Dati -->
+            <div class="w-full md:w-7/12 flex flex-col justify-center">
+                <!-- Selettore Modalità (Tabs) -->
+                <div class="grid grid-cols-2 gap-3 mb-6 bg-slate-950 p-1.5 rounded-2xl border border-slate-800">
+                    <button id="tab-xtream" onclick="switchLoginMode('xtream')" class="tv-focusable py-3 px-4 rounded-xl font-semibold text-sm transition bg-sky-500 text-slate-950" tabindex="1">
+                        Xtream Codes API
+                    </button>
+                    <button id="tab-m3u" onclick="switchLoginMode('m3u')" class="tv-focusable py-3 px-4 rounded-xl font-semibold text-sm text-slate-400 hover:text-white transition" tabindex="2">
+                        Playlist M3U URL
+                    </button>
+                </div>
+
+                <!-- Form Xtream Codes -->
+                <form id="form-xtream" onsubmit="handleXtreamLogin(event)" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1">Nome Lista (Opzionale)</label>
+                        <input type="text" id="xt-name" placeholder="Es. Casa TV" class="tv-focusable w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm" tabindex="3">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1">URL Server (es. http://dominio.com:8080)</label>
+                        <input type="url" id="xt-url" required placeholder="http://server.tv:8080" class="tv-focusable w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm" tabindex="4">
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-medium text-slate-400 mb-1">Username</label>
+                            <input type="text" id="xt-user" required placeholder="Username" class="tv-focusable w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm" tabindex="5">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-400 mb-1">Password</label>
+                            <input type="password" id="xt-pass" required placeholder="Password" class="tv-focusable w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm" tabindex="6">
+                        </div>
+                    </div>
+                    <div class="pt-2 flex gap-3">
+                        <button type="submit" id="btn-connect-xt" class="tv-focusable flex-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold py-3.5 px-6 rounded-xl text-sm shadow-lg shadow-sky-500/20" tabindex="7">
+                            Connetti e Carica Canali
+                        </button>
+                        <button type="button" onclick="loadDemoPlaylist()" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold py-3.5 px-4 rounded-xl text-sm" tabindex="8">
+                            Test Demo
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Form M3U URL -->
+                <form id="form-m3u" onsubmit="handleM3ULogin(event)" class="space-y-4 hidden">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1">Nome Playlist</label>
+                        <input type="text" id="m3u-name" placeholder="La mia lista M3U" class="tv-focusable w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm" tabindex="3">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1">Link Playlist M3U / M3U8</label>
+                        <input type="url" id="m3u-url" required placeholder="http://esempio.com/playlist.m3u" class="tv-focusable w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm" tabindex="4">
+                    </div>
+                    <div class="pt-2 flex gap-3">
+                        <button type="submit" id="btn-connect-m3u" class="tv-focusable flex-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold py-3.5 px-6 rounded-xl text-sm shadow-lg shadow-sky-500/20" tabindex="5">
+                            Carica Playlist M3U
+                        </button>
+                        <button type="button" onclick="loadDemoPlaylist()" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold py-3.5 px-4 rounded-xl text-sm" tabindex="6">
+                            Test Demo
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- SCHERMATA 2: INTERFACCIA PRINCIPALE TV (CATEGORIE + CANALI + PREVIEW) -->
+    <div id="main-screen" class="w-full h-full hidden flex-col bg-slate-950">
+        
+        <!-- Top Bar -->
+        <header class="h-16 px-6 border-b border-slate-800/80 bg-slate-900/60 flex items-center justify-between shrink-0">
+            <div class="flex items-center gap-4">
+                <span class="text-lg font-bold text-sky-400 tracking-wide">VIDAA IPTV</span>
+                <span id="playlist-badge" class="text-xs bg-slate-800 text-slate-300 px-3 py-1 rounded-full border border-slate-700">Lista Attiva</span>
+            </div>
+
+            <!-- Barra Ricerca Rapida -->
+            <div class="flex items-center gap-3 w-1/3">
+                <input type="text" id="search-input" oninput="filterChannels()" placeholder="Cerca canale..." class="tv-focusable w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-white">
+            </div>
+
+            <!-- Azioni Rapide -->
+            <div class="flex items-center gap-3">
+                <button onclick="openSetup()" class="tv-focusable px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700">
+                    Cambia Lista
+                </button>
+                <div id="clock-display" class="text-sm font-mono text-slate-400 pl-2">00:00</div>
+            </div>
+        </header>
+
+        <!-- Corpo Principale a 3 Colonne -->
+        <div class="flex-1 flex overflow-hidden">
+            
+            <!-- Colonna 1: Categorie (25%) -->
+            <aside class="w-1/4 border-r border-slate-800/80 bg-slate-900/30 flex flex-col">
+                <div class="p-4 text-xs font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-800/50">
+                    Categorie (<span id="cat-count">0</span>)
+                </div>
+                <div id="categories-list" class="flex-1 overflow-y-auto no-scrollbar p-3 space-y-1.5">
+                    <!-- Popolato via JS -->
+                </div>
+            </aside>
+
+            <!-- Colonna 2: Lista Canali (35%) -->
+            <section class="w-2/5 border-r border-slate-800/80 bg-slate-950 flex flex-col">
+                <div class="p-4 text-xs font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-800/50 flex justify-between">
+                    <span id="current-cat-title">Tutti i Canali</span>
+                    <span id="channel-count">0</span>
+                </div>
+                <div id="channels-list" class="flex-1 overflow-y-auto no-scrollbar p-3 space-y-2">
+                    <!-- Popolato via JS -->
+                </div>
+            </section>
+
+            <!-- Colonna 3: Mini Player & Info Canale (40%) -->
+            <section class="w-1/3 flex-1 flex flex-col bg-slate-900/20 p-6 justify-between">
+                <div>
+                    <!-- Contenitore Video (Passa a Fullscreen su click/OK) -->
+                    <div id="video-wrapper" onclick="toggleFullscreen()" class="tv-focusable relative w-full aspect-video bg-black rounded-2xl overflow-hidden border border-slate-800 shadow-2xl cursor-pointer group">
+                        <video id="video-player" class="w-full h-full object-contain" playsinline></video>
+                        
+                        <!-- Overlay Stato Caricamento / Errore -->
+                        <div id="player-status" class="absolute inset-0 bg-slate-950/80 flex flex-col items-center justify-center p-4 text-center hidden">
+                            <div id="spinner" class="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin mb-3"></div>
+                            <p id="status-text" class="text-sm font-medium text-slate-200">Connessione al flusso...</p>
+                        </div>
+
+                        <!-- Badge Fullscreen Hint -->
+                        <div class="absolute bottom-3 right-3 bg-black/70 backdrop-blur-md px-3 py-1.5 rounded-lg text-xs text-white opacity-80 group-hover:opacity-100 flex items-center gap-1.5">
+                            <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+                            Premi OK per Schermo Intero
+                        </div>
+                    </div>
+
+                    <!-- Dettagli Canale Selezionato -->
+                    <div class="mt-6 bg-slate-900/60 border border-slate-800/80 rounded-2xl p-5">
+                        <div class="flex items-center gap-4">
+                            <img id="info-logo" src="https://placehold.co/80x80/1e293b/38bdf8?text=TV" alt="Logo" class="w-14 h-14 rounded-xl object-contain bg-slate-950 p-1.5 border border-slate-800">
+                            <div>
+                                <h2 id="info-title" class="text-lg font-bold text-white line-clamp-1">Seleziona un canale</h2>
+                                <p id="info-category" class="text-xs text-sky-400 mt-0.5">Nessuna categoria</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Legenda Tasti Telecomando VIDAA -->
+                <div class="bg-slate-900/40 border border-slate-800/60 rounded-2xl p-4 text-xs text-slate-400 grid grid-cols-2 gap-2">
+                    <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded text-slate-200 font-mono">▲▼◄►</span> Naviga</div>
+                    <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded text-slate-200 font-mono">OK</span> Riproduci / Fullscreen</div>
+                    <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded text-slate-200 font-mono">BACK</span> Esci da Fullscreen</div>
+                    <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded text-slate-200 font-mono">CH +/-</span> Cambia Canale</div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- OVERLAY FULLSCREEN OSD (Visibile solo in modalità Schermo Intero) -->
+    <div id="fullscreen-osd" class="fixed inset-x-0 bottom-0 p-8 bg-gradient-to-t from-black/95 via-black/60 to-transparent z-40 transition-all duration-300 osd-hidden hidden">
+        <div class="max-w-5xl mx-auto flex items-center justify-between">
+            <div class="flex items-center gap-5">
+                <img id="osd-logo" src="https://placehold.co/80x80/1e293b/38bdf8?text=TV" class="w-16 h-16 rounded-2xl object-contain bg-slate-900 p-2 border border-slate-700">
+                <div>
+                    <div class="flex items-center gap-3">
+                        <span id="osd-number" class="px-2.5 py-0.5 bg-sky-500 text-slate-950 font-bold rounded-lg text-sm">1</span>
+                        <h3 id="osd-title" class="text-2xl font-bold text-white">Nome Canale</h3>
+                    </div>
+                    <p id="osd-cat" class="text-sm text-slate-300 mt-1">Categoria • Flusso Diretto HLS</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <button onclick="prevChannel()" class="px-4 py-2.5 bg-slate-800/90 hover:bg-slate-700 text-white rounded-xl text-sm font-semibold border border-slate-600">◄ Prec</button>
+                <button onclick="nextChannel()" class="px-4 py-2.5 bg-slate-800/90 hover:bg-slate-700 text-white rounded-xl text-sm font-semibold border border-slate-600">Succ ►</button>
+                <button onclick="exitFullscreen()" class="px-4 py-2.5 bg-rose-600/90 hover:bg-rose-500 text-white rounded-xl text-sm font-semibold">Chiudi (BACK)</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * STATO GLOBALE DELL'APPLICAZIONE
+         */
+        let allChannels = [];
+        let filteredChannels = [];
+        let categories = ['Tutti'];
+        let activeCategory = 'Tutti';
+        let currentChannelIndex = -1;
+        let hlsInstance = null;
+        let isFullscreen = false;
+        let osdTimeout = null;
+
+        const videoEl = document.getElementById('video-player');
+        const videoWrapper = document.getElementById('video-wrapper');
+
+        /**
+         * INIZIALIZZAZIONE E CONTROLLO DATI SALVATI
+         */
+        window.onload = () => {
+            updateClock();
+            setInterval(updateClock, 15000);
+
+            // Ripristina credenziali salvate in localStorage
+            const savedConfig = localStorage.getItem('vidaa_iptv_config');
+            if (savedConfig) {
+                try {
+                    const cfg = JSON.parse(savedConfig);
+                    if (cfg.type === 'xtream') {
+                        document.getElementById('xt-name').value = cfg.name || '';
+                        document.getElementById('xt-url').value = cfg.url || '';
+                        document.getElementById('xt-user').value = cfg.user || '';
+                        document.getElementById('xt-pass').value = cfg.pass || '';
+                    } else if (cfg.type === 'm3u') {
+                        switchLoginMode('m3u');
+                        document.getElementById('m3u-name').value = cfg.name || '';
+                        document.getElementById('m3u-url').value = cfg.url || '';
+                    }
+                } catch (e) {
+                    console.error('Errore lettura configurazione:', e);
+                }
+            }
+
+            // Focus iniziale per telecomando
+            setTimeout(() => {
+                document.getElementById('tab-xtream').focus();
+            }, 100);
+        };
+
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('clock-display').textContent = 
+                now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        /**
+         * SISTEMA NOTIFICHE TOAST (Sostituisce alert)
+         */
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = {
+                info: 'bg-slate-800 border-sky-500 text-white',
+                success: 'bg-emerald-950 border-emerald-500 text-emerald-100',
+                error: 'bg-rose-950 border-rose-500 text-rose-100'
+            };
+            toast.className = `px-5 py-3.5 rounded-2xl border-l-4 shadow-2xl text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        /**
+         * GESTIONE SCHERMATA LOGIN (XTREAM vs M3U)
+         */
+        function switchLoginMode(mode) {
+            const tabXt = document.getElementById('tab-xtream');
+            const tabM3u = document.getElementById('tab-m3u');
+            const formXt = document.getElementById('form-xtream');
+            const formM3u = document.getElementById('form-m3u');
+
+            if (mode === 'xtream') {
+                tabXt.className = 'tv-focusable py-3 px-4 rounded-xl font-semibold text-sm transition bg-sky-500 text-slate-950';
+                tabM3u.className = 'tv-focusable py-3 px-4 rounded-xl font-semibold text-sm text-slate-400 hover:text-white transition';
+                formXt.classList.remove('hidden');
+                formM3u.classList.add('hidden');
+            } else {
+                tabM3u.className = 'tv-focusable py-3 px-4 rounded-xl font-semibold text-sm transition bg-sky-500 text-slate-950';
+                tabXt.className = 'tv-focusable py-3 px-4 rounded-xl font-semibold text-sm text-slate-400 hover:text-white transition';
+                formM3u.classList.remove('hidden');
+                formXt.classList.add('hidden');
+            }
+        }
+
+        /**
+         * CONNESSIONE XTREAM CODES API
+         */
+        async function handleXtreamLogin(e) {
+            e.preventDefault();
+            const name = document.getElementById('xt-name').value.trim() || 'Xtream TV';
+            let baseUrl = document.getElementById('xt-url').value.trim().replace(/\/+$/, '');
+            const user = document.getElementById('xt-user').value.trim();
+            const pass = document.getElementById('xt-pass').value.trim();
+
+            const btn = document.getElementById('btn-connect-xt');
+            btn.textContent = 'Caricamento canali in corso...';
+            btn.disabled = true;
+
+            try {
+                // Salva configurazione per uso singolo
+                localStorage.setItem('vidaa_iptv_config', JSON.stringify({ type: 'xtream', name, url: baseUrl, user, pass }));
+
+                // Scarica categorie e stream live tramite API Xtream
+                const catRes = await fetch(`${baseUrl}/player_api.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}&action=get_live_categories`);
+                if (!catRes.ok) throw new Error('Impossibile contattare il server Xtream');
+                const catData = await catRes.json();
+                const catMap = {};
+                if (Array.isArray(catData)) {
+                    catData.forEach(c => catMap[c.category_id] = c.category_name);
+                }
+
+                const streamsRes = await fetch(`${baseUrl}/player_api.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}&action=get_live_streams`);
+                if (!streamsRes.ok) throw new Error('Errore nel recupero dei canali');
+                const streamsData = await streamsRes.json();
+
+                if (!Array.isArray(streamsData) || streamsData.length === 0) {
+                    throw new Error('Nessun canale trovato su questo account');
+                }
+
+                allChannels = streamsData.map((s, idx) => ({
+                    id: idx + 1,
+                    name: s.name || `Canale ${idx + 1}`,
+                    logo: s.stream_icon || '',
+                    category: catMap[s.category_id] || 'Generale',
+                    // Usa formato .m3u8 per massima compatibilità con VIDAA Browser
+                    url: `${baseUrl}/live/${encodeURIComponent(user)}/${encodeURIComponent(pass)}/${s.stream_id}.m3u8`
+                }));
+
+                initMainInterface(name);
+                showToast(`Caricati ${allChannels.length} canali con successo!`, 'success');
+
+            } catch (err) {
+                console.error(err);
+                showToast(`Errore: ${err.message}. Verifica CORS o URL.`, 'error');
+            } finally {
+                btn.textContent = 'Connetti e Carica Canali';
+                btn.disabled = false;
+            }
+        }
+
+        /**
+         * CONNESSIONE PLAYLIST M3U
+         */
+        async function handleM3ULogin(e) {
+            e.preventDefault();
+            const name = document.getElementById('m3u-name').value.trim() || 'Playlist M3U';
+            const url = document.getElementById('m3u-url').value.trim();
+
+            const btn = document.getElementById('btn-connect-m3u');
+            btn.textContent = 'Download M3U...';
+            btn.disabled = true;
+
+            try {
+                localStorage.setItem('vidaa_iptv_config', JSON.stringify({ type: 'm3u', name, url }));
+
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('Errore scaricamento file M3U');
+                const text = await response.text();
+
+                parseM3U(text);
+                if (allChannels.length === 0) throw new Error('Nessun flusso valido trovato nel file M3U');
+
+                initMainInterface(name);
+                showToast(`Caricati ${allChannels.length} canali M3U!`, 'success');
+
+            } catch (err) {
+                console.error(err);
+                showToast(`Errore M3U: ${err.message}`, 'error');
+            } finally {
+                btn.textContent = 'Carica Playlist M3U';
+                btn.disabled = false;
+            }
+        }
+
+        /**
+         * PARSER M3U / M3U8
+         */
+        function parseM3U(content) {
+            const lines = content.split(/\r?\n/);
+            allChannels = [];
+            let currentInfo = null;
+
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i].trim();
+                if (!line) continue;
+
+                if (line.startsWith('#EXTINF:')) {
+                    const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
+                    const groupMatch = line.match(/group-title="([^"]*)"/i);
+                    const commaIndex = line.lastIndexOf(',');
+                    const title = commaIndex !== -1 ? line.substring(commaIndex + 1).trim() : `Canale ${allChannels.length + 1}`;
+
+                    currentInfo = {
+                        name: title,
+                        logo: logoMatch ? logoMatch[1] : '',
+                        category: groupMatch && groupMatch[1] ? groupMatch[1] : 'Generale'
+                    };
+                } else if (!line.startsWith('#') && currentInfo) {
+                    allChannels.push({
+                        id: allChannels.length + 1,
+                        name: currentInfo.name,
+                        logo: currentInfo.logo,
+                        category: currentInfo.category,
+                        url: line
+                    });
+                    currentInfo = null;
+                }
+            }
+        }
+
+        /**
+         * PLAYLIST DEMO (Flussi pubblici legali per testare la TV)
+         */
+        function loadDemoPlaylist() {
+            allChannels = [
+                { id: 1, name: 'NASA TV Public (HD)', category: 'Scienza & Spazio', logo: 'https://placehold.co/80x80/0f172a/38bdf8?text=NASA', url: 'https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8' },
+                { id: 2, name: 'Big Buck Bunny 1080p', category: 'Intrattenimento', logo: 'https://placehold.co/80x80/0f172a/f59e0b?text=BBB', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+                { id: 3, name: 'Sintel Blender Open Movie', category: 'Cinema', logo: 'https://placehold.co/80x80/0f172a/ec4899?text=FILM', url: 'https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8' },
+                { id: 4, name: 'Tears of Steel Sci-Fi', category: 'Cinema', logo: 'https://placehold.co/80x80/0f172a/10b981?text=TOS', url: 'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8' }
+            ];
+            initMainInterface('Demo Test VIDAA');
+            showToast('Playlist Demo caricata. Premi OK su un canale!', 'info');
+        }
+
+        /**
+         * INIZIALIZZA SCHERMATA PRINCIPALE
+         */
+        function initMainInterface(playlistName) {
+            document.getElementById('setup-screen').classList.add('hidden');
+            document.getElementById('main-screen').classList.remove('hidden');
+            document.getElementById('main-screen').classList.add('flex');
+            document.getElementById('playlist-badge').textContent = playlistName;
+
+            // Estrai categorie uniche
+            const uniqueCats = new Set(allChannels.map(c => c.category));
+            categories = ['Tutti', ...Array.from(uniqueCats)];
+            activeCategory = 'Tutti';
+
+            renderCategories();
+            filterChannels();
+
+            // Avvia primo canale automaticamente
+            if (filteredChannels.length > 0) {
+                playChannel(0);
+            }
+        }
+
+        function openSetup() {
+            stopPlayback();
+            document.getElementById('main-screen').classList.add('hidden');
+            document.getElementById('main-screen').classList.remove('flex');
+            document.getElementById('setup-screen').classList.remove('hidden');
+            document.getElementById('tab-xtream').focus();
+        }
+
+        /**
+         * RENDER CATEGORIE E CANALI
+         */
+        function renderCategories() {
+            const container = document.getElementById('categories-list');
+            document.getElementById('cat-count').textContent = categories.length;
+            container.innerHTML = '';
+
+            categories.forEach((cat) => {
+                const btn = document.createElement('button');
+                const isActive = cat === activeCategory;
+                btn.className = `tv-focusable w-full text-left px-4 py-3 rounded-xl text-sm font-medium transition flex justify-between items-center ${
+                    isActive ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : 'text-slate-300 hover:bg-slate-800/60 border border-transparent'
+                }`;
+                btn.textContent = cat;
+                btn.onclick = () => {
+                    activeCategory = cat;
+                    renderCategories();
+                    filterChannels();
+                };
+                container.appendChild(btn);
+            });
+        }
+
+        function filterChannels() {
+            const query = document.getElementById('search-input').value.toLowerCase().trim();
+            document.getElementById('current-cat-title').textContent = activeCategory;
+
+            filteredChannels = allChannels.filter(ch => {
+                const matchCat = activeCategory === 'Tutti' || ch.category === activeCategory;
+                const matchSearch = !query || ch.name.toLowerCase().includes(query);
+                return matchCat && matchSearch;
+            });
+
+            renderChannels();
+        }
+
+        function renderChannels() {
+            const container = document.getElementById('channels-list');
+            document.getElementById('channel-count').textContent = filteredChannels.length;
+            container.innerHTML = '';
+
+            // Limita rendering iniziale a 250 elementi per fluidità su CPU Smart TV
+            const displayList = filteredChannels.slice(0, 250);
+
+            displayList.forEach((ch, idx) => {
+                const btn = document.createElement('button');
+                btn.className = 'tv-focusable w-full flex items-center gap-3 p-3 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800/60 text-left transition';
+                btn.innerHTML = `
+                    <span class="text-xs font-mono text-slate-500 w-7 text-right">${ch.id}</span>
+                    <img src="${ch.logo || 'https://placehold.co/60x60/1e293b/38bdf8?text=TV'}" onerror="this.src='https://placehold.co/60x60/1e293b/38bdf8?text=TV'" class="w-10 h-10 rounded-lg object-contain bg-slate-950 p-1 shrink-0">
+                    <div class="overflow-hidden flex-1">
+                        <div class="text-sm font-semibold text-white truncate">${ch.name}</div>
+                        <div class="text-xs text-slate-400 truncate">${ch.category}</div>
+                    </div>
+                `;
+                btn.onclick = () => {
+                    if (currentChannelIndex === idx && !videoEl.paused) {
+                        toggleFullscreen();
+                    } else {
+                        playChannel(idx);
+                    }
+                };
+                container.appendChild(btn);
+            });
+
+            if (container.firstChild) {
+                container.firstChild.focus();
+            }
+        }
+
+        /**
+         * MOTORE RIPRODUZIONE HLS.JS / VIDEO NATIVO
+         */
+        function playChannel(index) {
+            if (index < 0 || index >= filteredChannels.length) return;
+            currentChannelIndex = index;
+            const channel = filteredChannels[index];
+
+            // Aggiorna UI Info & OSD
+            const fallbackImg = 'https://placehold.co/80x80/1e293b/38bdf8?text=TV';
+            document.getElementById('info-title').textContent = channel.name;
+            document.getElementById('info-category').textContent = channel.category;
+            document.getElementById('info-logo').src = channel.logo || fallbackImg;
+
+            document.getElementById('osd-number').textContent = channel.id;
+            document.getElementById('osd-title').textContent = channel.name;
+            document.getElementById('osd-cat').textContent = channel.category;
+            document.getElementById('osd-logo').src = channel.logo || fallbackImg;
+
+            showPlayerStatus('Connessione al flusso...', true);
+            stopPlayback();
+
+            const streamUrl = channel.url;
+
+            if (Hls.isSupported() && (streamUrl.includes('.m3u8') || !streamUrl.includes('.mp4'))) {
+                hlsInstance = new Hls({
+                    enableWorker: true,
+                    lowLatencyMode: true,
+                    maxBufferLength: 30
+                });
+                hlsInstance.loadSource(streamUrl);
+                hlsInstance.attachMedia(videoEl);
+
+                hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+                    hidePlayerStatus();
+                    videoEl.play().catch(e => console.warn('Autoplay bloccato:', e));
+                });
+
+                hlsInstance.on(Hls.Events.ERROR, (event, data) => {
+                    if (data.fatal) {
+                        switch (data.type) {
+                            case Hls.ErrorTypes.NETWORK_ERROR:
+                                showPlayerStatus('Errore di rete. Riconnessione...', true);
+                                hlsInstance.startLoad();
+                                break;
+                            case Hls.ErrorTypes.MEDIA_ERROR:
+                                hlsInstance.recoverMediaError();
+                                break;
+                            default:
+                                showPlayerStatus('Flusso non disponibile o formato non supportato.', false);
+                                hlsInstance.destroy();
+                                break;
+                        }
+                    }
+                });
+            } else if (videoEl.canPlayType('application/vnd.apple.mpegurl') || streamUrl.includes('.mp4')) {
+                // Fallback nativo WebKit VIDAA
+                videoEl.src = streamUrl;
+                videoEl.addEventListener('loadedmetadata', () => {
+                    hidePlayerStatus();
+                    videoEl.play().catch(() => {});
+                }, { once: true });
+                videoEl.addEventListener('error', () => {
+                    showPlayerStatus('Impossibile riprodurre questo flusso video.', false);
+                }, { once: true });
+            } else {
+                showPlayerStatus('Formato stream non supportato dal browser TV.', false);
+            }
+
+            if (isFullscreen) triggerOSD();
+        }
+
+        function stopPlayback() {
+            if (hlsInstance) {
+                hlsInstance.destroy();
+                hlsInstance = null;
+            }
+            videoEl.pause();
+            videoEl.removeAttribute('src');
+            videoEl.load();
+        }
+
+        function showPlayerStatus(text, showSpinner) {
+            const box = document.getElementById('player-status');
+            document.getElementById('status-text').textContent = text;
+            document.getElementById('spinner').style.display = showSpinner ? 'block' : 'none';
+            box.classList.remove('hidden');
+        }
+
+        function hidePlayerStatus() {
+            document.getElementById('player-status').classList.add('hidden');
+        }
+
+        function nextChannel() {
+            if (filteredChannels.length === 0) return;
+            const next = (currentChannelIndex + 1) % filteredChannels.length;
+            playChannel(next);
+        }
+
+        function prevChannel() {
+            if (filteredChannels.length === 0) return;
+            const prev = (currentChannelIndex - 1 + filteredChannels.length) % filteredChannels.length;
+            playChannel(prev);
+        }
+
+        /**
+         * GESTIONE FULLSCREEN E OSD TELECOMANDO
+         */
+        function toggleFullscreen() {
+            if (!isFullscreen) {
+                isFullscreen = true;
+                videoWrapper.classList.remove('relative', 'w-full', 'aspect-video', 'rounded-2xl', 'border');
+                videoWrapper.classList.add('fixed', 'inset-0', 'z-30', 'w-screen', 'h-screen');
+                document.getElementById('fullscreen-osd').classList.remove('hidden');
+                triggerOSD();
+            } else {
+                triggerOSD();
+            }
+        }
+
+        function exitFullscreen() {
+            if (!isFullscreen) return;
+            isFullscreen = false;
+            videoWrapper.classList.add('relative', 'w-full', 'aspect-video', 'rounded-2xl', 'border');
+            videoWrapper.classList.remove('fixed', 'inset-0', 'z-30', 'w-screen', 'h-screen');
+            document.getElementById('fullscreen-osd').classList.add('hidden');
+        }
+
+        function triggerOSD() {
+            const osd = document.getElementById('fullscreen-osd');
+            osd.classList.remove('osd-hidden');
+            osd.classList.add('osd-visible');
+            clearTimeout(osdTimeout);
+            osdTimeout = setTimeout(() => {
+                osd.classList.remove('osd-visible');
+                osd.classList.add('osd-hidden');
+            }, 4500);
+        }
+
+        /**
+         * NAVIGAZIONE CON TELECOMANDO HISENSE VIDAA (D-PAD)
+         */
+        document.addEventListener('keydown', (e) => {
+            // Tasto Indietro su VIDAA TV (KeyCode 461, 10009, 27 Esc, 8 Backspace)
+            if (e.key === 'Escape' || e.keyCode === 461 || e.keyCode === 10009) {
+                if (isFullscreen) {
+                    e.preventDefault();
+                    exitFullscreen();
+                    return;
+                }
+            }
+
+            // Controlli in Fullscreen
+            if (isFullscreen) {
+                triggerOSD();
+                if (e.key === 'ArrowUp' || e.keyCode === 427) { // CH+
+                    e.preventDefault();
+                    nextChannel();
+                } else if (e.key === 'ArrowDown' || e.keyCode === 428) { // CH-
+                    e.preventDefault();
+                    prevChannel();
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    videoEl.paused ? videoEl.play() : videoEl.pause();
+                }
+                return;
+            }
+
+            // Navigazione spaziale D-Pad fuori dal Fullscreen
+            const focusables = Array.from(document.querySelectorAll('.tv-focusable')).filter(el => el.offsetParent !== null);
+            const current = document.activeElement;
+            const currentIndex = focusables.indexOf(current);
+
+            if (e.key === 'ArrowDown') {
+                if (current.tagName !== 'INPUT' || current.type === 'button') {
+                    e.preventDefault();
+                    const next = focusables[(currentIndex + 1) % focusables.length];
+                    if (next) next.focus();
+                }
+            } else if (e.key === 'ArrowUp') {
+                if (current.tagName !== 'INPUT' || current.type === 'button') {
+                    e.preventDefault();
+                    const prev = focusables[(currentIndex - 1 + focusables.length) % focusables.length];
+                    if (prev) prev.focus();
+                }
+            }
+        });
+    </script>
+</body>
+</html>
